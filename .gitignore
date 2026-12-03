@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Build & TypeScript
+dist/
+*.tsbuildinfo
+
+# Local development & secrets
+sandbox/
+.env
+.env.*
+
+# Tests & coverage
+coverage/
+
+# IDE & OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
