@@ -26,6 +26,10 @@
 		"./gateway": {
 			"types": "./dist/gateway/index.d.ts",
 			"default": "./dist/gateway/index.js"
+		},
+		"./app": {
+			"types": "./dist/app/index.d.ts",
+			"default": "./dist/app/index.js"
 		}
 	},
 	"files": [
