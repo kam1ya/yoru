@@ -18,6 +18,10 @@
 		"./rest": {
 			"types": "./dist/rest/index.d.ts",
 			"default": "./dist/rest/index.js"
+		},
+		"./cache": {
+			"types": "./dist/cache/index.d.ts",
+			"default": "./dist/cache/index.js"
 		}
 	},
 	"files": [
