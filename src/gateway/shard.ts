@@ -1,0 +1,404 @@
+import {
+	GatewayCloseCodes,
+	GatewayDispatchEvents,
+	type GatewayDispatchPayload,
+	GatewayOpcodes,
+	type GatewayReceivePayload,
+	type GatewaySendPayload,
+} from "discord-api-types/v10";
+import { GatewayError } from "../errors.js";
+import type { GatewayShardStats, GatewayShardStatus } from "../providers/gateway.js";
+
+const FATAL_CLOSE_CODES: ReadonlySet<number> = new Set([
+	GatewayCloseCodes.AuthenticationFailed,
+	GatewayCloseCodes.InvalidShard,
+	GatewayCloseCodes.ShardingRequired,
+	GatewayCloseCodes.InvalidAPIVersion,
+	GatewayCloseCodes.InvalidIntents,
+	GatewayCloseCodes.DisallowedIntents,
+]);
+
+const NON_RESUMABLE_CLOSE_CODES: ReadonlySet<number> = new Set([
+	GatewayCloseCodes.InvalidSeq,
+	GatewayCloseCodes.SessionTimedOut,
+]);
+
+export type WebSocketFactory = (url: string) => WebSocket;
+
+export interface GatewayShardOptions {
+	id: number;
+	shardCount: number;
+	token: string;
+	intents: number;
+	url: string;
+	version: number;
+	largeThreshold: number;
+	maxReconnectAttempts: number;
+	heartbeatTimeout: number;
+	onDispatch: (shardId: number, payload: GatewayDispatchPayload) => void;
+	onError?: (error: GatewayError) => void;
+	webSocketFactory?: WebSocketFactory;
+}
+
+export class GatewayShard {
+	public readonly id: number;
+
+	private readonly options: GatewayShardOptions;
+	private readonly createWebSocket: WebSocketFactory;
+
+	private ws: WebSocket | undefined;
+	private status: GatewayShardStatus = "idle";
+	private ping: number = -1;
+
+	private sequence: number | null = null;
+	private sessionId: string | undefined;
+	private resumeUrl: string | undefined;
+
+	private heartbeatInterval: ReturnType<typeof setInterval> | undefined;
+	private heartbeatJitterTimer: ReturnType<typeof setTimeout> | undefined;
+	private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+	private heartbeatAcked: boolean = true;
+	private lastHeartbeatSentAt: number = 0;
+
+	private reconnectAttempts: number = 0;
+	private destroyed: boolean = false;
+
+	private readyResolve: (() => void) | undefined;
+	private readyReject: ((error: GatewayError) => void) | undefined;
+
+	public constructor(options: GatewayShardOptions) {
+		this.id = options.id;
+		this.options = options;
+		this.createWebSocket = options.webSocketFactory ?? ((url) => new WebSocket(url));
+	}
+
+	public getStats(): GatewayShardStats {
+		return {
+			id: this.id,
+			ping: this.ping,
+			status: this.status,
+		};
+	}
+
+	public connect(): Promise<void> {
+		this.destroyed = false;
+
+		return new Promise<void>((resolve, reject) => {
+			this.readyResolve = resolve;
+			this.readyReject = reject;
+			this.openSocket(false);
+		});
+	}
+
+	public send(payload: GatewaySendPayload): void {
+		if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+			throw new GatewayError(`Shard ${this.id} is not connected`, {
+				code: "GATEWAY_DISCONNECTED",
+				shardId: this.id,
+			});
+		}
+
+		this.ws.send(JSON.stringify(payload));
+	}
+
+	public destroy(code: number = 1000): void {
+		this.destroyed = true;
+		this.clearTimers();
+
+		if (this.ws) {
+			this.ws.close(code);
+			this.ws = undefined;
+		}
+
+		this.status = "disconnected";
+		this.rejectReady(
+			new GatewayError(`Shard ${this.id} destroyed`, {
+				code: "GATEWAY_DISCONNECTED",
+				shardId: this.id,
+			}),
+		);
+	}
+
+	private openSocket(isReconnect: boolean): void {
+		this.clearTimers();
+		this.status = isReconnect ? "reconnecting" : "connecting";
+		this.heartbeatAcked = true;
+
+		const url = this.resolveGatewayUrl();
+		const ws = this.createWebSocket(url);
+		this.ws = ws;
+
+		ws.addEventListener("message", (event) => {
+			this.handleRawMessage(event.data);
+		});
+
+		ws.addEventListener("close", (event) => {
+			this.handleClose(event.code, event.reason);
+		});
+
+		ws.addEventListener("error", () => {
+			this.emitError(
+				new GatewayError(`WebSocket error on shard ${this.id}`, {
+					shardId: this.id,
+				}),
+			);
+		});
+	}
+
+	private resolveGatewayUrl(): string {
+		if (!this.resumeUrl) {
+			return this.options.url;
+		}
+
+		if (this.resumeUrl.includes("?")) {
+			return this.resumeUrl;
+		}
+
+		const base = this.resumeUrl.endsWith("/") ? this.resumeUrl : `${this.resumeUrl}/`;
+		return `${base}?v=${this.options.version}&encoding=json`;
+	}
+
+	private handleRawMessage(raw: unknown): void {
+		if (typeof raw !== "string") return;
+
+		let payload: GatewayReceivePayload;
+		try {
+			payload = JSON.parse(raw) as GatewayReceivePayload;
+		} catch (cause) {
+			this.emitError(
+				new GatewayError(`Failed to parse gateway payload on shard ${this.id}`, {
+					shardId: this.id,
+					cause,
+				}),
+			);
+			return;
+		}
+
+		this.handlePayload(payload);
+	}
+
+	private handlePayload(payload: GatewayReceivePayload): void {
+		if (payload.s !== null) {
+			this.sequence = payload.s;
+		}
+
+		switch (payload.op) {
+			case GatewayOpcodes.Hello: {
+				this.startHeartbeat(payload.d.heartbeat_interval);
+				if (this.sessionId !== undefined && this.sequence !== null) {
+					this.sendResume();
+				} else {
+					this.sendIdentify();
+				}
+				break;
+			}
+
+			case GatewayOpcodes.Heartbeat: {
+				this.sendHeartbeat();
+				break;
+			}
+
+			case GatewayOpcodes.HeartbeatAck: {
+				this.heartbeatAcked = true;
+				if (this.lastHeartbeatSentAt > 0) {
+					this.ping = Date.now() - this.lastHeartbeatSentAt;
+				}
+				break;
+			}
+
+			case GatewayOpcodes.Dispatch: {
+				if (payload.t === GatewayDispatchEvents.Ready) {
+					this.sessionId = payload.d.session_id;
+					this.resumeUrl = payload.d.resume_gateway_url;
+					this.markReady();
+				} else if (payload.t === GatewayDispatchEvents.Resumed) {
+					this.markReady();
+				}
+
+				this.options.onDispatch(this.id, payload);
+				break;
+			}
+
+			case GatewayOpcodes.Reconnect: {
+				this.ws?.close(4000, "Reconnect requested by Discord");
+				break;
+			}
+
+			case GatewayOpcodes.InvalidSession: {
+				if (!payload.d) {
+					this.resetSession();
+				}
+				this.ws?.close(4000, "Invalid session");
+				break;
+			}
+		}
+	}
+
+	private handleClose(code: number, reason: string): void {
+		this.clearTimers();
+		this.ws = undefined;
+
+		if (this.destroyed) {
+			this.status = "disconnected";
+			return;
+		}
+
+		if (FATAL_CLOSE_CODES.has(code)) {
+			this.status = "disconnected";
+			const error = new GatewayError(
+				`Shard ${this.id} closed with fatal code ${code}${reason ? `: ${reason}` : ""}`,
+				{
+					code: "GATEWAY_ERROR",
+					closeCode: code,
+					shardId: this.id,
+				},
+			);
+			this.rejectReady(error);
+			this.emitError(error);
+			return;
+		}
+
+		if (NON_RESUMABLE_CLOSE_CODES.has(code)) {
+			this.resetSession();
+		}
+
+		this.scheduleReconnect(code);
+	}
+
+	private scheduleReconnect(closeCode: number): void {
+		if (this.reconnectAttempts >= this.options.maxReconnectAttempts) {
+			this.status = "disconnected";
+			const error = new GatewayError(
+				`Shard ${this.id} exceeded max reconnect attempts (${this.options.maxReconnectAttempts})`,
+				{
+					code: "GATEWAY_DISCONNECTED",
+					closeCode,
+					shardId: this.id,
+				},
+			);
+			this.rejectReady(error);
+			this.emitError(error);
+			return;
+		}
+
+		this.reconnectAttempts++;
+		this.status = "reconnecting";
+		const delay = Math.min(1000 * 2 ** (this.reconnectAttempts - 1), 30_000);
+
+		this.reconnectTimer = setTimeout(() => {
+			if (!this.destroyed) {
+				this.openSocket(true);
+			}
+		}, delay);
+	}
+
+	private startHeartbeat(intervalMs: number): void {
+		this.clearHeartbeatTimers();
+		const jitter = Math.floor(intervalMs * Math.random());
+
+		this.heartbeatJitterTimer = setTimeout(() => {
+			this.sendHeartbeat();
+			this.heartbeatInterval = setInterval(() => {
+				if (!this.heartbeatAcked) {
+					this.ws?.close(4000, "Heartbeat ACK timeout");
+					return;
+				}
+				this.sendHeartbeat();
+			}, intervalMs);
+		}, jitter);
+	}
+
+	private sendHeartbeat(): void {
+		if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+
+		this.heartbeatAcked = false;
+		this.lastHeartbeatSentAt = Date.now();
+		this.send({
+			op: GatewayOpcodes.Heartbeat,
+			d: this.sequence,
+		});
+	}
+
+	private sendIdentify(): void {
+		this.send({
+			op: GatewayOpcodes.Identify,
+			d: {
+				token: this.options.token,
+				intents: this.options.intents,
+				properties: {
+					os: process.platform,
+					browser: "yoru",
+					device: "yoru",
+				},
+				large_threshold: this.options.largeThreshold,
+				shard: [this.id, this.options.shardCount],
+			},
+		});
+	}
+
+	private sendResume(): void {
+		if (this.sessionId === undefined || this.sequence === null) {
+			this.sendIdentify();
+			return;
+		}
+
+		this.send({
+			op: GatewayOpcodes.Resume,
+			d: {
+				token: this.options.token,
+				session_id: this.sessionId,
+				seq: this.sequence,
+			},
+		});
+	}
+
+	private markReady(): void {
+		this.status = "ready";
+		this.reconnectAttempts = 0;
+
+		if (this.readyResolve) {
+			const resolve = this.readyResolve;
+			this.readyResolve = undefined;
+			this.readyReject = undefined;
+			resolve();
+		}
+	}
+
+	private rejectReady(error: GatewayError): void {
+		if (this.readyReject) {
+			const reject = this.readyReject;
+			this.readyResolve = undefined;
+			this.readyReject = undefined;
+			reject(error);
+		}
+	}
+
+	private resetSession(): void {
+		this.sessionId = undefined;
+		this.sequence = null;
+		this.resumeUrl = undefined;
+	}
+
+	private emitError(error: GatewayError): void {
+		this.options.onError?.(error);
+	}
+
+	private clearHeartbeatTimers(): void {
+		if (this.heartbeatJitterTimer !== undefined) {
+			clearTimeout(this.heartbeatJitterTimer);
+			this.heartbeatJitterTimer = undefined;
+		}
+		if (this.heartbeatInterval !== undefined) {
+			clearInterval(this.heartbeatInterval);
+			this.heartbeatInterval = undefined;
+		}
+	}
+
+	private clearTimers(): void {
+		this.clearHeartbeatTimers();
+		if (this.reconnectTimer !== undefined) {
+			clearTimeout(this.reconnectTimer);
+			this.reconnectTimer = undefined;
+		}
+	}
+}
