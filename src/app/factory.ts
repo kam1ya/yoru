@@ -48,6 +48,7 @@ export function createApp(token: string, options: AppOptions = {}): App {
 		gateway = new DefaultGatewayProvider({
 			...options.gateway,
 			token,
+			rest,
 			...(options.onGatewayError !== undefined ? { onError: options.onGatewayError } : {}),
 		});
 	}

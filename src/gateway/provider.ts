@@ -1,103 +1,91 @@
-import type { GatewayDispatchPayload, GatewaySendPayload } from "discord-api-types/v10";
-import { DEFAULT_GATEWAY_OPTIONS, type DefaultGatewayOptions } from "../constants.js";
-import { BaseError, GatewayError } from "../errors.js";
+import type {
+	APIGatewayBotInfo,
+	GatewayDispatchPayload,
+	GatewaySendPayload,
+} from "discord-api-types/v10";
+import { DEFAULT_GATEWAY_OPTIONS, DISCORD_API_BASE_URL } from "../constants.js";
+import { GatewayError } from "../errors.js";
 import type {
 	GatewayDispatchHandler,
 	GatewayProvider,
 	GatewayShardStats,
 } from "../providers/gateway.js";
+import type { RestProvider } from "../providers/rest.js";
+import type { GatewayCompression } from "./compression.js";
+import { IdentifyQueue } from "./identify-queue.js";
 import { GatewayShard, type WebSocketFactory } from "./shard.js";
 
-export interface DefaultGatewayProviderOptions extends Partial<DefaultGatewayOptions> {
-	token?: string;
+export interface DefaultGatewayProviderOptions {
+	token: string;
 	intents: number;
-	shardCount?: number;
+	shardCount?: number | "auto";
 	shardIds?: readonly number[];
+	maxConcurrency?: number;
+	compress?: GatewayCompression;
+	rest?: RestProvider;
+	url?: string;
+	version?: number;
+	largeThreshold?: number;
+	maxReconnectAttempts?: number;
+	heartbeatTimeout?: number;
 	onError?: (error: GatewayError) => void;
 	webSocketFactory?: WebSocketFactory;
 }
 
 export class DefaultGatewayProvider implements GatewayProvider {
-	private readonly options: DefaultGatewayOptions;
-	private readonly intents: number;
-	private readonly shardCount: number;
-	private readonly shardIds: readonly number[];
-	private readonly onError: ((error: GatewayError) => void) | undefined;
-	private readonly webSocketFactory: WebSocketFactory | undefined;
-
-	private token: string | undefined;
+	private readonly options: DefaultGatewayProviderOptions;
 	private readonly shards: Map<number, GatewayShard> = new Map();
-	private readonly dispatchHandlers: Set<GatewayDispatchHandler> = new Set();
+	private readonly handlers: Set<GatewayDispatchHandler> = new Set();
 
 	public constructor(options: DefaultGatewayProviderOptions) {
-		this.options = {
-			...DEFAULT_GATEWAY_OPTIONS,
-			...(options.url !== undefined ? { url: options.url } : {}),
-			...(options.largeThreshold !== undefined ? { largeThreshold: options.largeThreshold } : {}),
-			...(options.maxReconnectAttempts !== undefined
-				? { maxReconnectAttempts: options.maxReconnectAttempts }
-				: {}),
-			...(options.heartbeatTimeout !== undefined
-				? { heartbeatTimeout: options.heartbeatTimeout }
-				: {}),
-		};
-		this.token = options.token;
-		this.intents = options.intents;
-		this.shardCount = options.shardCount ?? 1;
-		this.shardIds =
-			options.shardIds ?? Array.from({ length: this.shardCount }, (_, index) => index);
-		this.onError = options.onError;
-		this.webSocketFactory = options.webSocketFactory;
-	}
-
-	public setToken(token: string): this {
-		this.token = token;
-		return this;
+		this.options = options;
 	}
 
 	public init(): void {}
 
-	public destroy(): void {
-		for (const shard of this.shards.values()) {
-			shard.destroy();
-		}
-		this.shards.clear();
-		this.dispatchHandlers.clear();
-	}
-
 	public async connect(): Promise<void> {
-		if (!this.token) {
-			throw new BaseError("Gateway token is required before connect()", {
-				code: "INVALID_OPTIONS",
+		const { url, shardCount, maxConcurrency } = await this.resolveBootInfo();
+		const shardIds =
+			this.options.shardIds ?? Array.from({ length: shardCount }, (_, index) => index);
+
+		const identifyQueue = shardIds.length > 1 ? new IdentifyQueue(maxConcurrency) : undefined;
+
+		const version = this.options.version ?? DEFAULT_GATEWAY_OPTIONS.version;
+		const largeThreshold = this.options.largeThreshold ?? DEFAULT_GATEWAY_OPTIONS.largeThreshold;
+		const maxReconnectAttempts =
+			this.options.maxReconnectAttempts ?? DEFAULT_GATEWAY_OPTIONS.maxReconnectAttempts;
+		const heartbeatTimeout =
+			this.options.heartbeatTimeout ?? DEFAULT_GATEWAY_OPTIONS.heartbeatTimeout;
+
+		const connectPromises: Promise<void>[] = [];
+
+		for (const id of shardIds) {
+			const shard = new GatewayShard({
+				id,
+				shardCount,
+				token: this.options.token,
+				intents: this.options.intents,
+				url,
+				version,
+				largeThreshold,
+				maxReconnectAttempts,
+				heartbeatTimeout,
+				...(this.options.compress !== undefined ? { compress: this.options.compress } : {}),
+				...(identifyQueue !== undefined ? { identifyQueue } : {}),
+				onDispatch: (shardId, payload) => {
+					this.dispatch(shardId, payload);
+				},
+				...(this.options.onError !== undefined ? { onError: this.options.onError } : {}),
+				...(this.options.webSocketFactory !== undefined
+					? { webSocketFactory: this.options.webSocketFactory }
+					: {}),
 			});
+
+			this.shards.set(id, shard);
+			connectPromises.push(shard.connect());
 		}
 
-		for (const shardId of this.shardIds) {
-			let shard = this.shards.get(shardId);
-			if (!shard) {
-				shard = new GatewayShard({
-					id: shardId,
-					shardCount: this.shardCount,
-					token: this.token,
-					intents: this.intents,
-					url: this.options.url,
-					version: this.options.version,
-					largeThreshold: this.options.largeThreshold,
-					maxReconnectAttempts: this.options.maxReconnectAttempts,
-					heartbeatTimeout: this.options.heartbeatTimeout,
-					onDispatch: (id, payload) => {
-						this.emitDispatch(id, payload);
-					},
-					...(this.onError !== undefined ? { onError: this.onError } : {}),
-					...(this.webSocketFactory !== undefined
-						? { webSocketFactory: this.webSocketFactory }
-						: {}),
-				});
-				this.shards.set(shardId, shard);
-			}
-
-			await shard.connect();
-		}
+		await Promise.all(connectPromises);
 	}
 
 	public send(shardId: number, payload: GatewaySendPayload): void {
@@ -113,23 +101,75 @@ export class DefaultGatewayProvider implements GatewayProvider {
 	}
 
 	public onDispatch(handler: GatewayDispatchHandler): void {
-		this.dispatchHandlers.add(handler);
+		this.handlers.add(handler);
 	}
 
 	public getShardStats(): GatewayShardStats[] {
-		return Array.from(this.shards.values(), (shard) => shard.getStats());
+		const stats: GatewayShardStats[] = [];
+		for (const shard of this.shards.values()) {
+			stats.push(shard.getStats());
+		}
+		return stats;
 	}
 
-	private emitDispatch(shardId: number, payload: GatewayDispatchPayload): void {
-		for (const handler of this.dispatchHandlers) {
-			void Promise.resolve(handler(shardId, payload)).catch((cause) => {
-				this.onError?.(
-					new GatewayError(`Unhandled error in dispatch handler for ${payload.t}`, {
-						shardId,
-						cause,
-					}),
-				);
+	public destroy(): void {
+		for (const shard of this.shards.values()) {
+			shard.destroy();
+		}
+		this.shards.clear();
+		this.handlers.clear();
+	}
+
+	private async resolveBootInfo(): Promise<{
+		url: string;
+		shardCount: number;
+		maxConcurrency: number;
+	}> {
+		const version = this.options.version ?? DEFAULT_GATEWAY_OPTIONS.version;
+		const fallbackUrl = this.options.url ?? DEFAULT_GATEWAY_OPTIONS.url;
+
+		if (this.options.shardCount !== "auto") {
+			return {
+				url: fallbackUrl,
+				shardCount: this.options.shardCount ?? 1,
+				maxConcurrency: this.options.maxConcurrency ?? 1,
+			};
+		}
+
+		const info = await this.fetchGatewayBot();
+		const base = info.url.endsWith("/") ? info.url : `${info.url}/`;
+
+		return {
+			url: this.options.url ?? `${base}?v=${version}&encoding=json`,
+			shardCount: Math.max(1, info.shards),
+			maxConcurrency: this.options.maxConcurrency ?? info.session_start_limit.max_concurrency,
+		};
+	}
+
+	private async fetchGatewayBot(): Promise<APIGatewayBotInfo> {
+		if (this.options.rest) {
+			const response = await this.options.rest.get<APIGatewayBotInfo>("/gateway/bot");
+			return response.data;
+		}
+
+		const response = await fetch(`${DISCORD_API_BASE_URL}/gateway/bot`, {
+			headers: {
+				Authorization: `Bot ${this.options.token}`,
+			},
+		});
+
+		if (!response.ok) {
+			throw new GatewayError(`Failed to fetch /gateway/bot (HTTP ${response.status})`, {
+				code: "GATEWAY_ERROR",
 			});
+		}
+
+		return (await response.json()) as APIGatewayBotInfo;
+	}
+
+	private dispatch(shardId: number, payload: GatewayDispatchPayload): void {
+		for (const handler of this.handlers) {
+			void handler(shardId, payload);
 		}
 	}
 }

@@ -8,6 +8,8 @@ import {
 } from "discord-api-types/v10";
 import { GatewayError } from "../errors.js";
 import type { GatewayShardStats, GatewayShardStatus } from "../providers/gateway.js";
+import { type GatewayCompression, ZstdStreamDecompressor } from "./compression.js";
+import type { IdentifyQueue } from "./identify-queue.js";
 
 const FATAL_CLOSE_CODES: ReadonlySet<number> = new Set([
 	GatewayCloseCodes.AuthenticationFailed,
@@ -35,6 +37,8 @@ export interface GatewayShardOptions {
 	largeThreshold: number;
 	maxReconnectAttempts: number;
 	heartbeatTimeout: number;
+	compress?: GatewayCompression;
+	identifyQueue?: IdentifyQueue;
 	onDispatch: (shardId: number, payload: GatewayDispatchPayload) => void;
 	onError?: (error: GatewayError) => void;
 	webSocketFactory?: WebSocketFactory;
@@ -47,6 +51,7 @@ export class GatewayShard {
 	private readonly createWebSocket: WebSocketFactory;
 
 	private ws: WebSocket | undefined;
+	private decompressor: ZstdStreamDecompressor | undefined;
 	private status: GatewayShardStatus = "idle";
 	private ping: number = -1;
 
@@ -104,6 +109,7 @@ export class GatewayShard {
 	public destroy(code: number = 1000): void {
 		this.destroyed = true;
 		this.clearTimers();
+		this.resetDecompressor();
 
 		if (this.ws) {
 			this.ws.close(code);
@@ -121,15 +127,22 @@ export class GatewayShard {
 
 	private openSocket(isReconnect: boolean): void {
 		this.clearTimers();
+		this.resetDecompressor();
+
 		this.status = isReconnect ? "reconnecting" : "connecting";
 		this.heartbeatAcked = true;
 
+		if (this.options.compress === "zstd-stream") {
+			this.decompressor = new ZstdStreamDecompressor();
+		}
+
 		const url = this.resolveGatewayUrl();
 		const ws = this.createWebSocket(url);
+		ws.binaryType = "arraybuffer";
 		this.ws = ws;
 
 		ws.addEventListener("message", (event) => {
-			this.handleRawMessage(event.data);
+			void this.handleRawMessage(event.data);
 		});
 
 		ws.addEventListener("close", (event) => {
@@ -146,24 +159,51 @@ export class GatewayShard {
 	}
 
 	private resolveGatewayUrl(): string {
+		let baseUrl: string;
 		if (!this.resumeUrl) {
-			return this.options.url;
+			baseUrl = this.options.url;
+		} else if (this.resumeUrl.includes("?")) {
+			baseUrl = this.resumeUrl;
+		} else {
+			const normalized = this.resumeUrl.endsWith("/") ? this.resumeUrl : `${this.resumeUrl}/`;
+			baseUrl = `${normalized}?v=${this.options.version}&encoding=json`;
 		}
 
-		if (this.resumeUrl.includes("?")) {
-			return this.resumeUrl;
+		if (this.options.compress === "zstd-stream") {
+			const parsed = new URL(baseUrl);
+			parsed.searchParams.set("compress", "zstd-stream");
+			return parsed.toString();
 		}
 
-		const base = this.resumeUrl.endsWith("/") ? this.resumeUrl : `${this.resumeUrl}/`;
-		return `${base}?v=${this.options.version}&encoding=json`;
+		return baseUrl;
 	}
 
-	private handleRawMessage(raw: unknown): void {
-		if (typeof raw !== "string") return;
+	private async handleRawMessage(raw: unknown): Promise<void> {
+		let text: string;
+
+		if (typeof raw === "string") {
+			text = raw;
+		} else if (this.decompressor) {
+			try {
+				const bytes = await this.toUint8Array(raw);
+				if (!bytes) return;
+				text = await this.decompressor.decompress(bytes);
+			} catch (cause) {
+				this.emitError(
+					new GatewayError(`Failed to decompress gateway payload on shard ${this.id}`, {
+						shardId: this.id,
+						cause,
+					}),
+				);
+				return;
+			}
+		} else {
+			return;
+		}
 
 		let payload: GatewayReceivePayload;
 		try {
-			payload = JSON.parse(raw) as GatewayReceivePayload;
+			payload = JSON.parse(text) as GatewayReceivePayload;
 		} catch (cause) {
 			this.emitError(
 				new GatewayError(`Failed to parse gateway payload on shard ${this.id}`, {
@@ -177,6 +217,15 @@ export class GatewayShard {
 		this.handlePayload(payload);
 	}
 
+	private async toUint8Array(raw: unknown): Promise<Uint8Array | undefined> {
+		if (raw instanceof Uint8Array) return raw;
+		if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+		if (typeof Blob !== "undefined" && raw instanceof Blob) {
+			return new Uint8Array(await raw.arrayBuffer());
+		}
+		return undefined;
+	}
+
 	private handlePayload(payload: GatewayReceivePayload): void {
 		if (payload.s !== null) {
 			this.sequence = payload.s;
@@ -188,7 +237,7 @@ export class GatewayShard {
 				if (this.sessionId !== undefined && this.sequence !== null) {
 					this.sendResume();
 				} else {
-					this.sendIdentify();
+					void this.scheduleIdentify();
 				}
 				break;
 			}
@@ -234,8 +283,19 @@ export class GatewayShard {
 		}
 	}
 
+	private async scheduleIdentify(): Promise<void> {
+		if (this.options.identifyQueue) {
+			await this.options.identifyQueue.waitForTurn(this.id);
+		}
+		if (this.destroyed || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+			return;
+		}
+		this.sendIdentify();
+	}
+
 	private handleClose(code: number, reason: string): void {
 		this.clearTimers();
+		this.resetDecompressor();
 		this.ws = undefined;
 
 		if (this.destroyed) {
@@ -338,7 +398,7 @@ export class GatewayShard {
 
 	private sendResume(): void {
 		if (this.sessionId === undefined || this.sequence === null) {
-			this.sendIdentify();
+			void this.scheduleIdentify();
 			return;
 		}
 
@@ -377,6 +437,13 @@ export class GatewayShard {
 		this.sessionId = undefined;
 		this.sequence = null;
 		this.resumeUrl = undefined;
+	}
+
+	private resetDecompressor(): void {
+		if (this.decompressor) {
+			this.decompressor.destroy();
+			this.decompressor = undefined;
+		}
 	}
 
 	private emitError(error: GatewayError): void {
