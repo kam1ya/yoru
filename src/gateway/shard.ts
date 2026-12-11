@@ -481,8 +481,8 @@ export class GatewayShard {
 				intents: this.options.intents,
 				properties: {
 					os: process.platform,
-					browser: "yoru",
-					device: "yoru",
+					browser: "yorumi",
+					device: "yorumi",
 				},
 				large_threshold: this.options.largeThreshold,
 				shard: [this.id, this.options.shardCount],

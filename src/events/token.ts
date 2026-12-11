@@ -27,7 +27,7 @@ export interface EventToken<T = unknown> {
  *
  * @example
  * ```ts
- * import { defineEvent } from "yoru";
+ * import { defineEvent } from "yorumi";
  *
  * const UserJoined = defineEvent<{ userId: string }>("USER_JOINED");
  * ```

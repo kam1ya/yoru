@@ -16,7 +16,7 @@ export type BitResolvable<Flags extends Record<string, bigint>> =
  * @example
  * ```ts
  * import { PermissionFlagsBits } from "discord-api-types/v10";
- * import { BitField } from "yoru";
+ * import { BitField } from "yorumi";
  *
  * const perms = new BitField(PermissionFlagsBits, ["SendMessages", "EmbedLinks"]);
  * perms.has("SendMessages"); // true
