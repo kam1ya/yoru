@@ -2,6 +2,7 @@ type Listener = (event: unknown) => void;
 
 export class MockWebSocket {
 	public readyState: number = WebSocket.OPEN;
+	public binaryType: string = "arraybuffer";
 	public readonly sent: string[] = [];
 	public readonly url: string;
 
