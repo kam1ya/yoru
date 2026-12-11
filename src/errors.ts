@@ -29,7 +29,7 @@ export interface BaseErrorOptions {
 }
 
 /**
- * Base error class extended by all specialized errors in `yoru`.
+ * Base error class extended by all specialized errors in `yorumi`.
  */
 export class BaseError extends Error {
 	/**

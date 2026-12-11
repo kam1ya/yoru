@@ -20,7 +20,7 @@ import { RestApp } from "./rest-app.js";
  *
  * @example
  * ```ts
- * import { createRestApp } from "yoru";
+ * import { createRestApp } from "yorumi";
  *
  * const app = createRestApp(process.env.DISCORD_TOKEN!);
  * await app.init();
@@ -50,7 +50,7 @@ export function createRestApp(token: string, options: RestAppOptions = {}): Rest
  * @example
  * ```ts
  * import { GatewayIntentBits } from "discord-api-types/v10";
- * import { createApp, Events } from "yoru";
+ * import { createApp, Events } from "yorumi";
  *
  * const app = createApp(process.env.DISCORD_TOKEN!, {
  *   gateway: { intents: GatewayIntentBits.Guilds },

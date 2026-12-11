@@ -1,5 +1,5 @@
 /**
- * Current package version of `yoru`.
+ * Current package version of `yorumi`.
  */
 export const VERSION: string = "0.1.0-alpha.1";
 
@@ -26,7 +26,7 @@ export const DISCORD_GATEWAY_URL: string = `wss://gateway.discord.gg/?v=${DISCOR
 /**
  * Default `User-Agent` header sent with outgoing Discord REST API requests.
  */
-export const DEFAULT_USER_AGENT: string = `DiscordBot (https://github.com/kam1ya/yoru, ${VERSION})`;
+export const DEFAULT_USER_AGENT: string = `DiscordBot (https://github.com/kam1ya/yorumi, ${VERSION})`;
 
 /**
  * Discord epoch timestamp in milliseconds (`2015-01-01T00:00:00.000Z`),
