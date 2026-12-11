@@ -6,19 +6,36 @@ import { Member } from "./member.js";
 import { Role } from "./role.js";
 import type { ImageUrlOptions } from "./user.js";
 
+/**
+ * Lazy wrapper around a Discord `APIGuild` payload.
+ */
 export class Guild extends BaseEntity<APIGuild> {
+	/**
+	 * Guild display name.
+	 */
 	public get name(): string {
 		return this.raw.name;
 	}
 
+	/**
+	 * Guild icon hash, or `null` if no icon is set.
+	 */
 	public get icon(): string | null {
 		return this.raw.icon;
 	}
 
+	/**
+	 * Snowflake ID of the guild owner.
+	 */
 	public get ownerId(): string {
 		return this.raw.owner_id;
 	}
 
+	/**
+	 * Builds the CDN URL for the guild's icon, or returns `null` if the guild has no icon.
+	 *
+	 * @param options - Optional image size and file extension.
+	 */
 	public iconUrl(options: ImageUrlOptions = {}): string | null {
 		if (!this.raw.icon) return null;
 
@@ -27,6 +44,11 @@ export class Guild extends BaseEntity<APIGuild> {
 		return `${DISCORD_CDN_URL}/icons/${this.id}/${this.raw.icon}.${ext}?size=${size}`;
 	}
 
+	/**
+	 * Fetches all channels belonging to this guild from REST and updates the `"channels"` cache.
+	 *
+	 * @returns Array of wrapped {@link Channel} instances.
+	 */
 	public async fetchChannels(): Promise<Channel[]> {
 		const response = await this.app.rest.get<APIChannel[]>(`/guilds/${this.id}/channels`);
 		await this.app.cache.setMany(
@@ -36,6 +58,11 @@ export class Guild extends BaseEntity<APIGuild> {
 		return response.data.map((ch) => new Channel(this.app, ch));
 	}
 
+	/**
+	 * Fetches all roles belonging to this guild from REST and updates the `"roles"` cache.
+	 *
+	 * @returns Array of wrapped {@link Role} instances.
+	 */
 	public async fetchRoles(): Promise<Role[]> {
 		const response = await this.app.rest.get<APIRole[]>(`/guilds/${this.id}/roles`);
 		await this.app.cache.setMany(
@@ -45,6 +72,12 @@ export class Guild extends BaseEntity<APIGuild> {
 		return response.data.map((role) => new Role(this.app, this.id, role));
 	}
 
+	/**
+	 * Fetches a single guild member by user ID from REST and updates the `"members"` cache.
+	 *
+	 * @param userId - Snowflake ID of the user to fetch.
+	 * @returns The wrapped {@link Member} instance.
+	 */
 	public async fetchMember(userId: string): Promise<Member> {
 		const response = await this.app.rest.get<APIGuildMember>(
 			`/guilds/${this.id}/members/${userId}`,
