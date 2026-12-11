@@ -162,4 +162,56 @@ describe("App & factories", () => {
 		expect(onCacheError.mock.calls[0]?.[0]).toBeInstanceOf(CacheError);
 		expect(onMessage).toHaveBeenCalledTimes(1);
 	});
+
+	it("syncs roles, members, and voice states in cache", async () => {
+		const gateway = new MockGatewayProvider();
+		const app = createApp("test-token", {
+			providers: { gateway },
+		});
+		await app.start();
+
+		await gateway.emit(0, {
+			op: 0,
+			s: 1,
+			t: GatewayDispatchEvents.GuildRoleCreate,
+			d: {
+				guild_id: "g1",
+				role: { id: "r1", name: "DJ", permissions: "0" },
+			},
+		} as unknown as GatewayDispatchPayload);
+		expect(app.cache.get("roles", "r1")).toMatchObject({ name: "DJ" });
+
+		await gateway.emit(0, {
+			op: 0,
+			s: 2,
+			t: GatewayDispatchEvents.GuildMemberAdd,
+			d: {
+				guild_id: "g1",
+				user: { id: "u1", username: "kami", discriminator: "0", avatar: null },
+				roles: ["r1"],
+			},
+		} as unknown as GatewayDispatchPayload);
+		expect(app.cache.get("members", "g1:u1")).toBeDefined();
+		expect(app.cache.get("users", "u1")).toMatchObject({ username: "kami" });
+
+		await gateway.emit(0, {
+			op: 0,
+			s: 3,
+			t: GatewayDispatchEvents.VoiceStateUpdate,
+			d: { guild_id: "g1", user_id: "u1", channel_id: "vc1" },
+		} as unknown as GatewayDispatchPayload);
+		expect(app.cache.get("voiceStates", "g1:u1")).toMatchObject({
+			channel_id: "vc1",
+		});
+
+		await gateway.emit(0, {
+			op: 0,
+			s: 4,
+			t: GatewayDispatchEvents.VoiceStateUpdate,
+			d: { guild_id: "g1", user_id: "u1", channel_id: null },
+		} as unknown as GatewayDispatchPayload);
+		expect(app.cache.get("voiceStates", "g1:u1")).toBeUndefined();
+
+		await app.destroy();
+	});
 });

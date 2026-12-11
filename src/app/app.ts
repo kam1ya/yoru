@@ -109,13 +109,83 @@ export class App {
 				await this.cache.set("users", payload.d.user.id, payload.d.user);
 				break;
 			}
-			case GatewayDispatchEvents.GuildCreate:
+			case GatewayDispatchEvents.GuildCreate: {
+				const guild = payload.d;
+				await this.cache.set("guilds", guild.id, guild);
+
+				if (guild.roles.length > 0) {
+					await this.cache.setMany(
+						"roles",
+						guild.roles.map((role) => [role.id, role] as const),
+					);
+				}
+				if (guild.channels.length > 0) {
+					await this.cache.setMany(
+						"channels",
+						guild.channels.map((ch) => [ch.id, ch] as const),
+					);
+				}
+				if (guild.members.length > 0) {
+					const memberEntries: Array<readonly [string, unknown]> = [];
+					for (const member of guild.members) {
+						if (member.user) {
+							memberEntries.push([`${guild.id}:${member.user.id}`, member]);
+						}
+					}
+					if (memberEntries.length > 0) {
+						await this.cache.setMany("members", memberEntries);
+					}
+				}
+				if (guild.voice_states.length > 0) {
+					const voiceEntries: Array<readonly [string, unknown]> = [];
+					for (const vs of guild.voice_states) {
+						if (vs.channel_id !== null) {
+							voiceEntries.push([`${guild.id}:${vs.user_id}`, { ...vs, guild_id: guild.id }]);
+						}
+					}
+					if (voiceEntries.length > 0) {
+						await this.cache.setMany("voiceStates", voiceEntries);
+					}
+				}
+				break;
+			}
 			case GatewayDispatchEvents.GuildUpdate: {
 				await this.cache.set("guilds", payload.d.id, payload.d);
 				break;
 			}
 			case GatewayDispatchEvents.GuildDelete: {
 				await this.cache.delete("guilds", payload.d.id);
+				break;
+			}
+			case GatewayDispatchEvents.GuildRoleCreate:
+			case GatewayDispatchEvents.GuildRoleUpdate: {
+				await this.cache.set("roles", payload.d.role.id, payload.d.role);
+				break;
+			}
+			case GatewayDispatchEvents.GuildRoleDelete: {
+				await this.cache.delete("roles", payload.d.role_id);
+				break;
+			}
+			case GatewayDispatchEvents.GuildMemberAdd:
+			case GatewayDispatchEvents.GuildMemberUpdate: {
+				if (payload.d.user) {
+					await this.cache.set("members", `${payload.d.guild_id}:${payload.d.user.id}`, payload.d);
+					await this.cache.set("users", payload.d.user.id, payload.d.user);
+				}
+				break;
+			}
+			case GatewayDispatchEvents.GuildMemberRemove: {
+				await this.cache.delete("members", `${payload.d.guild_id}:${payload.d.user.id}`);
+				break;
+			}
+			case GatewayDispatchEvents.VoiceStateUpdate: {
+				if (!payload.d.guild_id) break;
+				const key = `${payload.d.guild_id}:${payload.d.user_id}`;
+				if (payload.d.channel_id === null) {
+					await this.cache.delete("voiceStates", key);
+				} else {
+					await this.cache.set("voiceStates", key, payload.d);
+				}
 				break;
 			}
 			case GatewayDispatchEvents.ChannelCreate:
