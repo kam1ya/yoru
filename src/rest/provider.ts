@@ -10,13 +10,28 @@ import type {
 import { RateLimitBucket } from "./bucket.js";
 import { getMajorParam, getRouteKey } from "./route.js";
 
+/**
+ * Configuration options for {@link DefaultRestProvider}.
+ */
 export interface DefaultRestProviderOptions extends Partial<DefaultRestOptions> {
+	/**
+	 * Bot or OAuth2 bearer token sent in the `Authorization` header.
+	 */
 	token?: string;
+
+	/**
+	 * Authorization scheme prefix prepended to {@link token}.
+	 * @defaultValue `"Bot"`
+	 */
 	authPrefix?: "Bot" | "Bearer";
 }
 
 type ShorthandOptions = Omit<RestRequestOptions, "method" | "path">;
 
+/**
+ * Built-in {@link RestProvider} powered by the Web Standard `fetch` API,
+ * with per-route bucket queuing, global rate-limit handling, retries, and `FormData` uploads.
+ */
 export class DefaultRestProvider implements RestProvider {
 	private readonly options: DefaultRestOptions;
 	private readonly authPrefix: "Bot" | "Bearer";
@@ -26,6 +41,11 @@ export class DefaultRestProvider implements RestProvider {
 	private readonly buckets: Map<string, RateLimitBucket> = new Map();
 	private globalResetAt: number = 0;
 
+	/**
+	 * Creates a new {@link DefaultRestProvider}.
+	 *
+	 * @param options - Optional token, base URLs, timeouts, and retry settings.
+	 */
 	public constructor(options: DefaultRestProviderOptions = {}) {
 		this.options = {
 			...DEFAULT_REST_OPTIONS,
@@ -42,19 +62,38 @@ export class DefaultRestProvider implements RestProvider {
 		this.authPrefix = options.authPrefix ?? "Bot";
 	}
 
+	/**
+	 * Initializes the REST provider. No-op for the built-in `fetch` implementation.
+	 */
 	public init(): void {}
 
+	/**
+	 * Clears all internal rate-limit buckets, route hash mappings, and global rate-limit state.
+	 */
 	public destroy(): void {
 		this.buckets.clear();
 		this.routeToHash.clear();
 		this.globalResetAt = 0;
 	}
 
+	/**
+	 * Updates the authentication token used for subsequent requests.
+	 *
+	 * @param token - Discord Bot or Bearer token.
+	 * @returns This provider instance for chaining.
+	 */
 	public setToken(token: string): this {
 		this.token = token;
 		return this;
 	}
 
+	/**
+	 * Queues and executes a REST request through the appropriate rate-limit bucket.
+	 *
+	 * @param options - Request method, path, headers, body, files, and abort signal.
+	 * @returns Normalized HTTP response with parsed payload.
+	 * @throws {@link RestError} On non-2xx HTTP responses, timeouts, network errors, or exhausted rate-limit retries.
+	 */
 	public request<T = unknown>(options: RestRequestOptions): Promise<RestResponse<T>> {
 		const routeKey = getRouteKey(options.method, options.path);
 		const bucketKey = this.routeToHash.get(routeKey) ?? routeKey;
@@ -68,22 +107,52 @@ export class DefaultRestProvider implements RestProvider {
 		return bucket.enqueue(() => this.execute<T>(options, routeKey, bucket, 0), options.signal);
 	}
 
+	/**
+	 * Sends an HTTP `GET` request.
+	 *
+	 * @param path - API route path relative to the base URL.
+	 * @param options - Optional query parameters, headers, and abort signal.
+	 */
 	public get<T = unknown>(path: string, options?: ShorthandOptions): Promise<RestResponse<T>> {
 		return this.request<T>({ ...options, method: "GET", path });
 	}
 
+	/**
+	 * Sends an HTTP `POST` request.
+	 *
+	 * @param path - API route path relative to the base URL.
+	 * @param options - Optional body, files, headers, reason, and abort signal.
+	 */
 	public post<T = unknown>(path: string, options?: ShorthandOptions): Promise<RestResponse<T>> {
 		return this.request<T>({ ...options, method: "POST", path });
 	}
 
+	/**
+	 * Sends an HTTP `PUT` request.
+	 *
+	 * @param path - API route path relative to the base URL.
+	 * @param options - Optional body, files, headers, reason, and abort signal.
+	 */
 	public put<T = unknown>(path: string, options?: ShorthandOptions): Promise<RestResponse<T>> {
 		return this.request<T>({ ...options, method: "PUT", path });
 	}
 
+	/**
+	 * Sends an HTTP `PATCH` request.
+	 *
+	 * @param path - API route path relative to the base URL.
+	 * @param options - Optional body, files, headers, reason, and abort signal.
+	 */
 	public patch<T = unknown>(path: string, options?: ShorthandOptions): Promise<RestResponse<T>> {
 		return this.request<T>({ ...options, method: "PATCH", path });
 	}
 
+	/**
+	 * Sends an HTTP `DELETE` request.
+	 *
+	 * @param path - API route path relative to the base URL.
+	 * @param options - Optional query parameters, headers, reason, and abort signal.
+	 */
 	public delete<T = unknown>(path: string, options?: ShorthandOptions): Promise<RestResponse<T>> {
 		return this.request<T>({ ...options, method: "DELETE", path });
 	}
