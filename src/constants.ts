@@ -1,4 +1,4 @@
-export const VERSION: string = "0.1.0";
+export const VERSION: string = "0.1.0-alpha.1";
 
 export const DISCORD_API_VERSION = 10 as const;
 

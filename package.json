@@ -1,15 +1,39 @@
 {
 	"name": "yoru",
-	"version": "0.1.0",
+	"version": "0.1.0-alpha.1",
 	"type": "module",
 	"sideEffects": false,
 	"engines": {
-		"node": ">=22.0.0"
+		"node": ">=22.15.0"
 	},
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
+		},
+		"./app": {
+			"types": "./dist/app/index.d.ts",
+			"default": "./dist/app/index.js"
+		},
+		"./cache": {
+			"types": "./dist/cache/index.d.ts",
+			"default": "./dist/cache/index.js"
+		},
+		"./entities": {
+			"types": "./dist/entities/index.d.ts",
+			"default": "./dist/entities/index.js"
+		},
+		"./events": {
+			"types": "./dist/events/index.d.ts",
+			"default": "./dist/events/index.js"
+		},
+		"./gateway": {
+			"types": "./dist/gateway/index.d.ts",
+			"default": "./dist/gateway/index.js"
+		},
+		"./managers": {
+			"types": "./dist/managers/index.d.ts",
+			"default": "./dist/managers/index.js"
 		},
 		"./providers": {
 			"types": "./dist/providers/index.d.ts",
@@ -19,26 +43,13 @@
 			"types": "./dist/rest/index.d.ts",
 			"default": "./dist/rest/index.js"
 		},
-		"./cache": {
-			"types": "./dist/cache/index.d.ts",
-			"default": "./dist/cache/index.js"
-		},
-		"./gateway": {
-			"types": "./dist/gateway/index.d.ts",
-			"default": "./dist/gateway/index.js"
-		},
-		"./app": {
-			"types": "./dist/app/index.d.ts",
-			"default": "./dist/app/index.js"
-		},
-		"./entities": {
-			"types": "./dist/entities/index.d.ts",
-			"default": "./dist/entities/index.js"
-		},
-		"./managers": {
-			"types": "./dist/managers/index.d.ts",
-			"default": "./dist/managers/index.js"
+		"./utils": {
+			"types": "./dist/utils/index.d.ts",
+			"default": "./dist/utils/index.js"
 		}
+	},
+	"publishConfig": {
+		"access": "public"
 	},
 	"files": [
 		"dist"
