@@ -25,26 +25,95 @@ const NON_RESUMABLE_CLOSE_CODES: ReadonlySet<number> = new Set([
 	GatewayCloseCodes.SessionTimedOut,
 ]);
 
+/**
+ * Factory function creating a WebSocket instance for a given Gateway URL.
+ * Useful for injecting mock sockets in tests or custom WebSocket implementations.
+ */
 export type WebSocketFactory = (url: string) => WebSocket;
 
+/**
+ * Configuration options for an individual {@link GatewayShard}.
+ */
 export interface GatewayShardOptions {
+	/**
+	 * Zero-based shard identifier.
+	 */
 	id: number;
+
+	/**
+	 * Total shard count advertised to Discord in the `IDENTIFY` payload.
+	 */
 	shardCount: number;
+
+	/**
+	 * Bot authentication token.
+	 */
 	token: string;
+
+	/**
+	 * Bitmask of Discord Gateway intents to subscribe to.
+	 */
 	intents: number;
+
+	/**
+	 * Initial Gateway WebSocket URL.
+	 */
 	url: string;
+
+	/**
+	 * Discord Gateway protocol version.
+	 */
 	version: number;
+
+	/**
+	 * Guild member count threshold for offline member streaming (`50`–`250`).
+	 */
 	largeThreshold: number;
+
+	/**
+	 * Maximum consecutive reconnect attempts before failing.
+	 */
 	maxReconnectAttempts: number;
+
+	/**
+	 * Heartbeat acknowledgment timeout in milliseconds.
+	 */
 	heartbeatTimeout: number;
+
+	/**
+	 * Optional transport compression mode (`"zstd-stream"` or `false`).
+	 */
 	compress?: GatewayCompression;
+
+	/**
+	 * Optional shared {@link IdentifyQueue} throttling concurrent `IDENTIFY` payloads.
+	 */
 	identifyQueue?: IdentifyQueue;
+
+	/**
+	 * Callback invoked for every received `DISPATCH` event.
+	 */
 	onDispatch: (shardId: number, payload: GatewayDispatchPayload) => void;
+
+	/**
+	 * Optional callback invoked on non-fatal or fatal shard errors.
+	 */
 	onError?: (error: GatewayError) => void;
+
+	/**
+	 * Custom WebSocket constructor factory, defaulting to the global `WebSocket`.
+	 */
 	webSocketFactory?: WebSocketFactory;
 }
 
+/**
+ * Manages a single Discord Gateway WebSocket shard, including heartbeating,
+ * `IDENTIFY` / `RESUME` handshakes, exponential-backoff reconnects, and optional `zstd-stream` decompression.
+ */
 export class GatewayShard {
+	/**
+	 * Zero-based identifier of this shard.
+	 */
 	public readonly id: number;
 
 	private readonly options: GatewayShardOptions;
@@ -71,12 +140,20 @@ export class GatewayShard {
 	private readyResolve: (() => void) | undefined;
 	private readyReject: ((error: GatewayError) => void) | undefined;
 
+	/**
+	 * Creates a new {@link GatewayShard}.
+	 *
+	 * @param options - Shard connection, sharding, and lifecycle options.
+	 */
 	public constructor(options: GatewayShardOptions) {
 		this.id = options.id;
 		this.options = options;
 		this.createWebSocket = options.webSocketFactory ?? ((url) => new WebSocket(url));
 	}
 
+	/**
+	 * Returns a snapshot of this shard's ID, heartbeat ping, and connection status.
+	 */
 	public getStats(): GatewayShardStats {
 		return {
 			id: this.id,
@@ -85,6 +162,11 @@ export class GatewayShard {
 		};
 	}
 
+	/**
+	 * Opens the WebSocket connection and resolves once the shard receives `READY` or `RESUMED`.
+	 *
+	 * @throws {@link GatewayError} If the shard closes with a fatal code, exceeds reconnect attempts, or is destroyed before becoming ready.
+	 */
 	public connect(): Promise<void> {
 		this.destroyed = false;
 
@@ -95,6 +177,12 @@ export class GatewayShard {
 		});
 	}
 
+	/**
+	 * Serializes and sends a Gateway payload over the shard's open WebSocket connection.
+	 *
+	 * @param payload - Outgoing Discord Gateway payload.
+	 * @throws {@link GatewayError} With code `"GATEWAY_DISCONNECTED"` if the socket is not currently open.
+	 */
 	public send(payload: GatewaySendPayload): void {
 		if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
 			throw new GatewayError(`Shard ${this.id} is not connected`, {
@@ -106,6 +194,12 @@ export class GatewayShard {
 		this.ws.send(JSON.stringify(payload));
 	}
 
+	/**
+	 * Permanently closes the shard's WebSocket connection, clears all timers, and releases decompression resources.
+	 *
+	 * @param code - WebSocket close status code.
+	 * @defaultValue `1000`
+	 */
 	public destroy(code: number = 1000): void {
 		this.destroyed = true;
 		this.clearTimers();

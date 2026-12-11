@@ -11,6 +11,23 @@ import { App } from "./app.js";
 import type { AppOptions, RestAppOptions } from "./options.js";
 import { RestApp } from "./rest-app.js";
 
+/**
+ * Creates a lightweight REST-only Discord application without Gateway or Cache providers.
+ *
+ * @param token - Bot authentication token from the Discord Developer Portal.
+ * @param options - Optional REST configuration or custom {@link RestProvider}.
+ * @returns A configured {@link RestApp} instance.
+ *
+ * @example
+ * ```ts
+ * import { createRestApp } from "yoru";
+ *
+ * const app = createRestApp(process.env.DISCORD_TOKEN!);
+ * await app.init();
+ * await app.rest.post("/channels/123456789/messages", { body: { content: "Hello!" } });
+ * await app.destroy();
+ * ```
+ */
 export function createRestApp(token: string, options: RestAppOptions = {}): RestApp {
 	const rest: RestProvider =
 		options.provider ??
@@ -22,6 +39,30 @@ export function createRestApp(token: string, options: RestAppOptions = {}): Rest
 	return new RestApp(rest);
 }
 
+/**
+ * Creates a full Discord application instance wired with REST, Gateway, Cache, and {@link EventBus}.
+ *
+ * @param token - Bot authentication token from the Discord Developer Portal.
+ * @param options - Provider configuration, custom provider overrides, and error hooks.
+ * @returns A configured {@link App} instance ready to be started via {@link App.start}.
+ * @throws {@link BaseError} With code `"INVALID_OPTIONS"` if neither `gateway.intents` nor a custom `providers.gateway` is provided.
+ *
+ * @example
+ * ```ts
+ * import { GatewayIntentBits } from "discord-api-types/v10";
+ * import { createApp, Events } from "yoru";
+ *
+ * const app = createApp(process.env.DISCORD_TOKEN!, {
+ *   gateway: { intents: GatewayIntentBits.Guilds },
+ * });
+ *
+ * app.on(Events.Ready, ({ data }) => {
+ *   console.log(`Logged in as ${data.user.username}`);
+ * });
+ *
+ * await app.start();
+ * ```
+ */
 export function createApp(token: string, options: AppOptions = {}): App {
 	const rest: RestProvider =
 		options.providers?.rest ??
