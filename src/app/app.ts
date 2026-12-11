@@ -3,6 +3,9 @@ import { CacheError } from "../errors.js";
 import type { EventBus, EventListener, WaitForOptions } from "../events/bus.js";
 import { createEventContext } from "../events/context.js";
 import type { EventToken } from "../events/token.js";
+import { ChannelsManager } from "../managers/channels.js";
+import { GuildsManager } from "../managers/guilds.js";
+import { UsersManager } from "../managers/users.js";
 import type { CacheProvider } from "../providers/cache.js";
 import type { GatewayProvider } from "../providers/gateway.js";
 import type { RestProvider } from "../providers/rest.js";
@@ -20,6 +23,9 @@ export class App {
 	public readonly gateway: GatewayProvider;
 	public readonly cache: CacheProvider;
 	public readonly events: EventBus;
+	public readonly users: UsersManager;
+	public readonly channels: ChannelsManager;
+	public readonly guilds: GuildsManager;
 
 	private readonly onCacheError: ((error: CacheError) => void) | undefined;
 	private botUserId: string | undefined;
@@ -32,6 +38,9 @@ export class App {
 		this.cache = init.cache;
 		this.events = init.events;
 		this.onCacheError = init.onCacheError;
+		this.users = new UsersManager(this);
+		this.channels = new ChannelsManager(this);
+		this.guilds = new GuildsManager(this);
 	}
 
 	public get userId(): string | undefined {

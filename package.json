@@ -30,6 +30,14 @@
 		"./app": {
 			"types": "./dist/app/index.d.ts",
 			"default": "./dist/app/index.js"
+		},
+		"./entities": {
+			"types": "./dist/entities/index.d.ts",
+			"default": "./dist/entities/index.js"
+		},
+		"./managers": {
+			"types": "./dist/managers/index.d.ts",
+			"default": "./dist/managers/index.js"
 		}
 	},
 	"files": [
