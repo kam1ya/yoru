@@ -1,5 +1,9 @@
 {
 	"name": "yorumi",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/kam1ya/yorumi.git"
+	},
 	"version": "0.1.0-alpha.1",
 	"type": "module",
 	"sideEffects": false,
