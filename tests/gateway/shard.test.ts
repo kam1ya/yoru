@@ -2,7 +2,7 @@ import { GatewayCloseCodes, GatewayDispatchEvents, GatewayOpcodes } from "discor
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GatewayError } from "../../src/errors.js";
 import { GatewayShard } from "../../src/gateway/shard.js";
-import { MockWebSocket } from "./mock-ws.js";
+import { MockWebSocket } from "../helpers/mock-ws.js";
 
 describe("GatewayShard", () => {
 	afterEach(() => {

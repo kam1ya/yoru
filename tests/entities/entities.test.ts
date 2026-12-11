@@ -1,33 +1,12 @@
 import type { APIChannel, APIGuild, APIMessage, APIUser } from "discord-api-types/v10";
 import { describe, expect, it, vi } from "vitest";
-import { DefaultMemoryCacheProvider } from "../../src/cache/memory.js";
-import type { AppLike } from "../../src/entities/base.js";
 import { Channel } from "../../src/entities/channel.js";
 import { Guild } from "../../src/entities/guild.js";
 import { Message } from "../../src/entities/message.js";
 import { User } from "../../src/entities/user.js";
 import { ChannelsManager } from "../../src/managers/channels.js";
 import { UsersManager } from "../../src/managers/users.js";
-import type { RestProvider } from "../../src/providers/rest.js";
-
-function createMockApp(overrides: Partial<RestProvider> = {}): {
-	app: AppLike;
-	rest: RestProvider;
-} {
-	const rest: RestProvider = {
-		init: vi.fn(),
-		destroy: vi.fn(),
-		request: vi.fn(),
-		get: vi.fn(),
-		post: vi.fn(),
-		put: vi.fn(),
-		patch: vi.fn(),
-		delete: vi.fn(),
-		...overrides,
-	};
-	const cache = new DefaultMemoryCacheProvider();
-	return { app: { rest, cache }, rest };
-}
+import { createMockApp } from "../helpers/mock-app.js";
 
 describe("Entities & Managers", () => {
 	it("builds user avatar URLs and mentions", () => {

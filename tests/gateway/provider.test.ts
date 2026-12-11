@@ -1,7 +1,7 @@
 import { GatewayDispatchEvents, GatewayOpcodes } from "discord-api-types/v10";
 import { describe, expect, it, vi } from "vitest";
 import { DefaultGatewayProvider } from "../../src/gateway/provider.js";
-import { MockWebSocket } from "./mock-ws.js";
+import { MockWebSocket } from "../helpers/mock-ws.js";
 
 describe("DefaultGatewayProvider", () => {
 	it("connects shards, dispatches events, and sends payloads", async () => {
