@@ -25,6 +25,10 @@
 			"types": "./dist/app/index.d.ts",
 			"default": "./dist/app/index.js"
 		},
+		"./builders": {
+			"types": "./dist/builders/index.d.ts",
+			"default": "./dist/builders/index.js"
+		},
 		"./cache": {
 			"types": "./dist/cache/index.d.ts",
 			"default": "./dist/cache/index.js"

@@ -1,4 +1,5 @@
 export * from "./app/index.js";
+export * from "./builders/index.js";
 export * from "./cache/index.js";
 export * from "./entities/index.js";
 export * from "./events/index.js";
