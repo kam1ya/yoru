@@ -1,10 +1,16 @@
 {
 	"name": "yorumi",
+	"version": "0.1.0-alpha.1",
+	"description": "Modular, provider-first TypeScript library for the Discord API.",
+	"homepage": "https://github.com/kam1ya/yorumi#readme",
+	"bugs": {
+		"url": "https://github.com/kam1ya/yorumi/issues"
+	},
+	"license": "MIT",
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/kam1ya/yorumi.git"
 	},
-	"version": "0.1.0-alpha.1",
 	"type": "module",
 	"sideEffects": false,
 	"engines": {
@@ -52,12 +58,12 @@
 			"default": "./dist/utils/index.js"
 		}
 	},
-	"publishConfig": {
-		"access": "public"
-	},
 	"files": [
 		"dist"
 	],
+	"publishConfig": {
+		"access": "public"
+	},
 	"scripts": {
 		"build": "tsc",
 		"typecheck": "tsc --noEmit",
